@@ -1,15 +1,15 @@
-"""Цикл интерпретации и базовые операции УВМ варианта 12."""
+"""Цикл интерпретации и исполнение команд УВМ варианта 12."""
 
 if __package__:
     from .decoder import decode_instruction
     from .instructions import (
-        LOAD_CONST_OPCODE, READ_MEM_OPCODE, WRITE_MEM_OPCODE
+        LOAD_CONST_OPCODE, POW_OPCODE, READ_MEM_OPCODE, WRITE_MEM_OPCODE
     )
     from .memory import Memory
 else:
     from decoder import decode_instruction
     from instructions import (
-        LOAD_CONST_OPCODE, READ_MEM_OPCODE, WRITE_MEM_OPCODE
+        LOAD_CONST_OPCODE, POW_OPCODE, READ_MEM_OPCODE, WRITE_MEM_OPCODE
     )
     from memory import Memory
 
@@ -25,15 +25,19 @@ class VirtualMachine:
         self.steps = 0
 
     def execute(self, instruction):
-        """Выполнить загрузку константы, чтение или запись общей памяти."""
+        """Исполнить команду; pow использует аккумулятор и значение памяти B."""
         if instruction.a == LOAD_CONST_OPCODE:
             self.accumulator = instruction.b
         elif instruction.a == READ_MEM_OPCODE:
             self.accumulator = self.memory.read(self.accumulator)
         elif instruction.a == WRITE_MEM_OPCODE:
             self.memory.write(instruction.b, self.accumulator)
+        elif instruction.a == POW_OPCODE:
+            self.accumulator = pow(
+                self.accumulator, self.memory.read(instruction.b)
+            )
         else:
-            raise ValueError("Выполнение pow() будет реализовано на этапе 4.")
+            raise ValueError(f"Неизвестный код команды A={instruction.a}.")
 
     def run(self):
         """Декодировать и исполнять команды до конца загруженной программы."""

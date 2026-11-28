@@ -1,4 +1,4 @@
-"""Командная строка интерпретатора УВМ: этап 3 практической работы 3."""
+"""Командная строка интерпретатора УВМ: этап 4 практической работы 3."""
 
 import argparse
 from pathlib import Path
@@ -31,7 +31,7 @@ def load_binary(path):
 def parse_args(argv=None):
     """Прочитать пути программы и XML-дампа и включительный диапазон адресов."""
     parser = argparse.ArgumentParser(
-        description="Интерпретатор УВМ, вариант 12: этап 3.",
+        description="Интерпретатор УВМ, вариант 12: этап 4.",
         allow_abbrev=False
     )
     parser.add_argument(

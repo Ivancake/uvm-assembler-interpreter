@@ -98,10 +98,12 @@ class TestVirtualMachine(unittest.TestCase):
         self.assertEqual(machine.pc, 5)
         self.assertEqual(machine.steps, 1)
 
-    def test_pow_is_not_executed_in_stage_three(self):
-        """Распознать pow и отложить его исполнение до этапа 4."""
+    def test_pow_uses_memory_exponent(self):
+        """Возвести аккумулятор в степень содержимого ячейки B."""
         machine = machine_for([Instruction(31, 2), Instruction(8, 200)])
-        with self.assertRaisesRegex(ValueError, "этапе 4"):
-            machine.run()
-        self.assertEqual(machine.accumulator, 2)
-        self.assertEqual(machine.pc, 5)
+        machine.memory.write(200, 3)
+        machine.run()
+        self.assertEqual(machine.accumulator, 8)
+        self.assertEqual(machine.memory.read(200), 3)
+        self.assertEqual(machine.pc, 10)
+        self.assertEqual(machine.steps, 2)

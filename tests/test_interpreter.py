@@ -9,7 +9,6 @@ from unittest.mock import patch
 from xml.etree import ElementTree as ET
 
 from src.assembly_parser import load_program
-from src.instructions import Instruction
 from src.interpreter import main, parse_args
 from src.machine_code import encode_program
 from src.main import DATA_ERROR, SUCCESS, main as assemble_main
@@ -18,6 +17,7 @@ from src.memory import MEMORY_SIZE
 
 CLI_ERROR = 2
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples/copy_array.json"
+POW_EXAMPLE = EXAMPLE.with_name("pow.json")
 
 
 class TestInterpreterCli(unittest.TestCase):
@@ -149,16 +149,19 @@ class TestInterpreterCli(unittest.TestCase):
                 self.assertIn("Ошибка:", errors)
                 self.assertNotIn("Traceback", errors)
 
-    def test_pow_not_available_yet(self):
-        """Сообщить о границе этапа 3 без создания успешного дампа."""
-        data = b"".join(encode_program([Instruction(8, 200)]))
+    def test_pow_result_in_dump(self):
+        """Исполнить тестовую программу pow и сохранить результат в XML."""
+        data = b"".join(encode_program(load_program(POW_EXAMPLE)))
         with TemporaryDirectory() as directory:
             args = self.command_args(directory, data)
             code, output, errors = self.invoke(args)
-            self.assertFalse(Path(args[3]).exists())
-        self.assertEqual(code, DATA_ERROR)
-        self.assertEqual(output, "")
-        self.assertIn("этапе 4", errors)
+            root = ET.parse(args[3]).getroot()
+        self.assertEqual(code, SUCCESS)
+        self.assertEqual(errors, "")
+        self.assertIn("Выполнено команд: 5.", output)
+        cells = {int(cell.attrib["address"]): int(cell.text) for cell in root}
+        self.assertEqual(cells[200], 3)
+        self.assertEqual(cells[201], 8)
 
     def test_invalid_program_preserves_existing_dump(self):
         """Не заменять прежний дамп при ошибке исполнения программы."""
