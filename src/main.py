@@ -1,4 +1,4 @@
-"""Командная строка ассемблера УВМ: этап 1 практической работы 3."""
+"""Командная строка ассемблера УВМ: этап 2 практической работы 3."""
 
 import argparse
 from pathlib import Path
@@ -6,10 +6,10 @@ import sys
 
 if __package__:
     from .assembly_parser import load_program
-    from .instructions import format_instruction
+    from .machine_code import encode_program, format_bytes, write_binary
 else:
     from assembly_parser import load_program
-    from instructions import format_instruction
+    from machine_code import encode_program, format_bytes, write_binary
 
 
 SUCCESS = 0
@@ -27,8 +27,15 @@ def validate_input_path(value):
         ) from error
 
 
+def paths_match(first, second):
+    """Проверить совпадение путей, включая символические и жёсткие ссылки."""
+    if first.resolve() == second.resolve():
+        return True
+    return first.exists() and first.samefile(second)
+
+
 def validate_output_path(value, source):
-    """Проверить путь результата, не создавая файл на первом этапе."""
+    """Проверить путь результата и защитить исходник от перезаписи."""
     if not value.strip() or not value.isprintable():
         raise ValueError(
             "--output: нужен непустой путь без управляющих знаков."
@@ -39,7 +46,7 @@ def validate_output_path(value, source):
             raise ValueError("--output: родительская папка не существует.")
         if path.exists() and not path.is_file():
             raise ValueError("--output: нужен путь к файлу, а не к папке.")
-        if path.resolve() == Path(source).resolve():
+        if paths_match(path, Path(source)):
             raise ValueError("--output: результат совпадает с исходным файлом.")
     except OSError as error:
         raise ValueError("--output: некорректный путь результата.") from error
@@ -48,17 +55,17 @@ def validate_output_path(value, source):
 def parse_args(argv=None):
     """Прочитать пути исходника и результата, а также тестовый режим."""
     parser = argparse.ArgumentParser(
-        description="Ассемблер УВМ, вариант 12: этап 1.",
+        description="Ассемблер УВМ, вариант 12: этап 2.",
         allow_abbrev=False
     )
     parser.add_argument(
         "--input", required=True, help="Путь к исходной JSON-программе"
     )
     parser.add_argument(
-        "--output", required=True, help="Путь будущего бинарного файла"
+        "--output", required=True, help="Путь бинарного файла результата"
     )
     parser.add_argument(
-        "--test-mode", action="store_true", help="Вывести поля команд A и B"
+        "--test-mode", action="store_true", help="Вывести байты каждой команды"
     )
     args = parser.parse_args(argv)
     try:
@@ -70,18 +77,19 @@ def parse_args(argv=None):
 
 
 def main(argv=None):
-    """Разобрать программу, вывести поля и вернуть код завершения."""
+    """Сформировать машинный код, записать файл и вывести размер результата."""
     args = parse_args(argv)
     try:
         program = load_program(args.input)
+        commands = encode_program(program)
+        size = write_binary(args.output, commands)
     except ValueError as error:
         print(f"Ошибка: {error}", file=sys.stderr)
         return DATA_ERROR
+    print(f"Размер бинарного файла: {size} байт.")
     if args.test_mode:
-        for instruction in program:
-            print(format_instruction(instruction))
-    else:
-        print(f"Команд разобрано: {len(program)}")
+        for command in commands:
+            print(format_bytes(command))
     return SUCCESS
 
 

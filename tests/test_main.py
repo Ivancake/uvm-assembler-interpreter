@@ -2,6 +2,7 @@
 
 from contextlib import redirect_stderr, redirect_stdout
 import io
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -15,7 +16,7 @@ EXAMPLE = Path(__file__).resolve().parents[1] / "examples/specification.json"
 
 
 class TestAssemblerCli(unittest.TestCase):
-    """Проверить параметры, диагностику и отсутствие записи бинарного файла."""
+    """Проверить параметры, диагностику и сохранение машинного кода."""
 
     def command_args(self, directory, text=None):
         """Создать независимые исходник и путь результата для одного теста."""
@@ -42,34 +43,41 @@ class TestAssemblerCli(unittest.TestCase):
         self.assertIn(option, errors.getvalue())
 
     def test_specification_output(self):
-        """Вывести четыре набора полей PDF без создания бинарного файла."""
+        """Вывести размер и байты PDF, записав тот же код в результат."""
         with TemporaryDirectory() as directory:
             args = self.command_args(directory)
             code, output, errors = self.invoke(args + ["--test-mode"])
             self.assertEqual(code, SUCCESS)
             self.assertEqual(errors, "")
             self.assertEqual(output.splitlines(), [
-                "(A=31, B=171)", "(A=5)", "(A=11, B=394)", "(A=8, B=885)"
+                "Размер бинарного файла: 16 байт.",
+                "0x7F, 0x15, 0x00, 0x00, 0x00", "0x05",
+                "0x4B, 0x31, 0x00, 0x00, 0x00",
+                "0xA8, 0x6E, 0x00, 0x00, 0x00"
             ])
-            self.assertFalse(Path(args[3]).exists())
+            self.assertEqual(Path(args[3]).read_bytes(), bytes.fromhex(
+                "7F 15 00 00 00 05 4B 31 00 00 00 A8 6E 00 00 00"
+            ))
 
     def test_normal_mode(self):
-        """Сообщить число разобранных команд без вывода отдельных полей."""
+        """Сообщить размер записанного файла без тестового вывода байтов."""
         with TemporaryDirectory() as directory:
             code, output, errors = self.invoke(self.command_args(directory))
         self.assertEqual(code, SUCCESS)
-        self.assertEqual(output, "Команд разобрано: 4\n")
+        self.assertEqual(output, "Размер бинарного файла: 16 байт.\n")
         self.assertEqual(errors, "")
 
-    def test_output_file_is_untouched(self):
-        """Не изменять существующий файл результата на этапе 1."""
+    def test_output_file_is_replaced(self):
+        """Заменить существующий результат новым машинным кодом."""
         with TemporaryDirectory() as directory:
             args = self.command_args(directory)
             result = Path(args[3])
             result.write_bytes(b"original result")
             code, _, _ = self.invoke(args + ["--test-mode"])
             self.assertEqual(code, SUCCESS)
-            self.assertEqual(result.read_bytes(), b"original result")
+            self.assertEqual(result.read_bytes(), bytes.fromhex(
+                "7F 15 00 00 00 05 4B 31 00 00 00 A8 6E 00 00 00"
+            ))
 
     def test_invalid_json(self):
         """Вывести ошибку содержимого в stderr и завершиться с кодом 1."""
@@ -90,6 +98,38 @@ class TestAssemblerCli(unittest.TestCase):
         self.assertEqual(code, DATA_ERROR)
         self.assertEqual(output, "")
         self.assertIn("Команда 2", errors)
+
+    def test_invalid_source_preserves_output(self):
+        """Сохранить прежний результат при ошибке в исходной программе."""
+        with TemporaryDirectory() as directory:
+            args = self.command_args(directory, '[{"command":"unknown"}]')
+            result = Path(args[3])
+            result.write_bytes(b"previous result")
+            code, _, _ = self.invoke(args)
+            self.assertEqual(code, DATA_ERROR)
+            self.assertEqual(result.read_bytes(), b"previous result")
+
+    def test_empty_binary_output(self):
+        """Создать пустой файл и вывести нулевой размер для пустого JSON."""
+        with TemporaryDirectory() as directory:
+            args = self.command_args(directory, "[]")
+            code, output, errors = self.invoke(args + ["--test-mode"])
+            self.assertEqual(code, SUCCESS)
+            self.assertEqual(output, "Размер бинарного файла: 0 байт.\n")
+            self.assertEqual(errors, "")
+            self.assertEqual(Path(args[3]).read_bytes(), b"")
+
+    def test_write_failure(self):
+        """Не выводить сообщение об успехе, если бинарный файл не записан."""
+        with TemporaryDirectory() as directory:
+            args = self.command_args(directory)
+            with patch("src.machine_code.Path.write_bytes",
+                       side_effect=PermissionError):
+                code, output, errors = self.invoke(args + ["--test-mode"])
+        self.assertEqual(code, DATA_ERROR)
+        self.assertEqual(output, "")
+        self.assertIn("записать бинарный файл", errors)
+        self.assertNotIn("Traceback", errors)
 
     def test_missing_input_file(self):
         """Отклонить путь к отсутствующему исходнику."""
@@ -113,7 +153,7 @@ class TestAssemblerCli(unittest.TestCase):
             self.assert_cli_error(args, "--output")
 
     def test_missing_output_parent(self):
-        """Сообщить об отсутствии папки для будущего результата."""
+        """Сообщить об отсутствии папки для бинарного результата."""
         with TemporaryDirectory() as directory:
             args = self.command_args(directory)
             args[3] = str(Path(directory) / "missing/result.bin")
@@ -128,11 +168,20 @@ class TestAssemblerCli(unittest.TestCase):
                     self.assert_cli_error(args[:3] + [value], "--output")
 
     def test_same_input_and_output(self):
-        """Не разрешать использовать исходник как будущий файл результата."""
+        """Не разрешать использовать исходник как файл результата."""
         with TemporaryDirectory() as directory:
             args = self.command_args(directory)
             args[3] = args[1]
             self.assert_cli_error(args, "--output")
+
+    def test_hard_link_to_input(self):
+        """Защитить исходник, если результат является его жёсткой ссылкой."""
+        with TemporaryDirectory() as directory:
+            args = self.command_args(directory)
+            original = Path(args[1]).read_bytes()
+            os.link(args[1], args[3])
+            self.assert_cli_error(args, "--output")
+            self.assertEqual(Path(args[1]).read_bytes(), original)
 
     def test_required_options(self):
         """Проверить обязательность обоих путей CLI."""
@@ -157,7 +206,7 @@ class TestAssemblerCli(unittest.TestCase):
 
     def test_paths_with_spaces(self):
         """Принять корректные пути с пробелами."""
-        with TemporaryDirectory(prefix="uvm stage 1 ") as directory:
+        with TemporaryDirectory(prefix="uvm stage 2 ") as directory:
             args = self.command_args(directory)
             settings = parse_args(args)
             self.assertEqual(settings.input, args[1])
